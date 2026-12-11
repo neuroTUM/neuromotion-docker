@@ -24,62 +24,39 @@ ARG USER_GID=1000
 # Set ROS distribution
 ARG ROS_DISTRO=jazzy
 
-# Set environment variables
+# Set environment variables (C.UTF-8 is built in, so no locales package is needed)
 ENV DEBIAN_FRONTEND=noninteractive \
-    LANG=en_US.UTF-8 \
-    LC_ALL=en_US.UTF-8
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
 
-# Install dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3-pip python3-setuptools python3-pytest\
-      locales ca-certificates curl gnupg2 dirmngr lsb-release \
-      software-properties-common git git-lfs nano vim wget
+# Fail a RUN if any command in a pipeline fails
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Install user-added debian packages from 'apt_requirements' file 
-COPY ./resources/apt_requirements /tmp
-RUN xargs -a /tmp/apt_requirements -r apt-get install -y --no-install-recommends || true
-RUN rm /tmp/apt_requirements
+# Base tools, user-added packages ('apt_requirements'), the ROS 2 apt source and
+# the ROS 2 packages from 'ros_requirements', in one layer. The apt package lists are
+# deleted in the same RUN; a later RUN cannot remove them from an earlier layer.
+# The base image already has ROS 2 ros-base, rosdep, colcon and the universe repo.
+COPY ./resources/apt_requirements ./resources/ros_requirements /tmp/
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3-pip python3-setuptools python3-pytest \
+        ca-certificates curl gnupg2 dirmngr lsb-release \
+        git git-lfs nano vim wget \
+    && xargs -a /tmp/apt_requirements -r apt-get install -y --no-install-recommends \
+    && ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -oP '"tag_name": "\K[^"]+') \
+    && echo "ROS APT source version: ${ROS_APT_SOURCE_VERSION}" \
+    && curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo $VERSION_CODENAME)_all.deb" \
+    && apt-get install -y /tmp/ros2-apt-source.deb \
+    && apt-get update \
+    && sed "s/^/ros-${ROS_DISTRO}-/" /tmp/ros_requirements \
+        | xargs apt-get install -y --no-install-recommends \
+            ros-${ROS_DISTRO}-ros-base python3-rosdep python3-colcon-common-extensions \
+    && rm -rf /var/lib/apt/lists/* /tmp/apt_requirements /tmp/ros_requirements /tmp/ros2-apt-source.deb
 
-# Setup oh-my-bash and robbyrussell theme
+# Setup oh-my-bash and robbyrussell theme (root shell)
 RUN bash -c "$(curl -fsSL https://raw.githubusercontent.com/ohmybash/oh-my-bash/master/tools/install.sh)"
 COPY ./resources/robbyrussell.theme.sh /root/.oh-my-bash/custom/themes/robbyrussell/robbyrussell.theme.sh
 RUN sed -i 's/OSH_THEME=".*"/OSH_THEME="robbyrussell"/' /root/.bashrc
-
-# Setup locales package
-RUN locale-gen en_US en_US.UTF-8 
-RUN update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
-
-
-# =================== Building ROS 2 ======================= #
-
-
-# Enable Ubuntu Universe repo
-RUN apt-get install software-properties-common -y
-RUN add-apt-repository universe
-
-# Set up keys and ROS2 repos
-RUN ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -oP '"tag_name": "\K[^"]+') && \
-    echo "ROS APT source version: ${ROS_APT_SOURCE_VERSION}" && \
-    curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo $VERSION_CODENAME)_all.deb" && \
-    apt-get install -y /tmp/ros2-apt-source.deb && \
-    rm -f /tmp/ros2-apt-source.deb
-
-# Refresh apt 
-RUN apt-get update
-RUN apt-get upgrade -y
-
-# Install ROS2
-RUN apt-get install ros-${ROS_DISTRO}-ros-base -y
-
-# Install ROS2 packages from "ros_requirements" file
-COPY ./resources/ros_requirements /tmp
-RUN cat /tmp/ros_requirements | DEBIAN_FRONTEND=noninteractive xargs -I {} apt-get  install --yes --no-install-recommends ros-${ROS_DISTRO}-{}
-RUN rm /tmp/ros_requirements
-
-# Install recommended ROS2 packages
-RUN DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends  \
-    python3-rosdep \
-    python3-colcon-common-extensions 
 
 # --- Pinned upstream sources (update deliberately, then rebuild) -------------
 # Seeed ROS 2 workspace (v0.3.0, main @ 2026-11-06)
@@ -93,18 +70,13 @@ ARG MOTORBRIDGE_VERSION=0.6.0
 # depthai (Python) for the OAK-D Lite camera
 ARG DEPTHAI_VERSION=3.13.0
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    PYTHONDONTWRITEBYTECODE=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
     REBOT_WS=/opt/rebotarm_ros2
 
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
 # --- System + ROS packages (Seeed's documented list + MoveIt set) ------------
+# git, pip, colcon and rosdep are installed above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git ca-certificates sudo bash-completion less nano \
-        python3-pip python3-colcon-common-extensions python3-rosdep \
+        sudo bash-completion less \
         python3-numpy python3-yaml python3-matplotlib python3-scipy \
         # X11 / OpenGL client libraries for RViz (Mesa: Intel iGPU + software fallback)
         libgl1 libglx-mesa0 libgl1-mesa-dri libegl1 mesa-utils x11-apps \
@@ -128,14 +100,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-rosbridge-server \
     && rm -rf /var/lib/apt/lists/*
 
-# motorbridge into the system Python 3.12, matching Seeed's instructions.
-RUN python3 -m pip install --no-cache-dir --break-system-packages \
-        --index-url https://pypi.org/simple "motorbridge==${MOTORBRIDGE_VERSION}"
-
+# motorbridge into the system Python 3.12, matching Seeed's instructions, and
 # depthai (Python) for the OAK camera nodes. depthai-ros in ros_requirements is the
 # C++ driver; it does not provide the Python module.
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
-        --index-url https://pypi.org/simple "depthai==${DEPTHAI_VERSION}"
+        --index-url https://pypi.org/simple \
+        "motorbridge==${MOTORBRIDGE_VERSION}" \
+        "depthai==${DEPTHAI_VERSION}"
 
 # --- Seeed sources at pinned commits -----------------------------------------
 # The ROS package finds the SDK by walking up to <workspace>/third_party/reBotArm_control_py.
