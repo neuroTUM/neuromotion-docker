@@ -90,6 +90,8 @@ ARG REBOT_SDK_REPO=https://github.com/Seeed-Projects/reBotArm_control_py.git
 ARG REBOT_SDK_COMMIT=3524ebc5316985d6d74fe30269ae771fea715507
 # Damiao/Robstride motor bridge used by the SDK (PyPI, cp312 wheels)
 ARG MOTORBRIDGE_VERSION=0.6.0
+# depthai (Python) for the OAK-D Lite camera
+ARG DEPTHAI_VERSION=3.13.0
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -129,6 +131,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # motorbridge into the system Python 3.12, matching Seeed's instructions.
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
         --index-url https://pypi.org/simple "motorbridge==${MOTORBRIDGE_VERSION}"
+
+# depthai (Python) for the OAK camera nodes. depthai-ros in ros_requirements is the
+# C++ driver; it does not provide the Python module.
+RUN python3 -m pip install --no-cache-dir --break-system-packages \
+        --index-url https://pypi.org/simple "depthai==${DEPTHAI_VERSION}"
 
 # --- Seeed sources at pinned commits -----------------------------------------
 # The ROS package finds the SDK by walking up to <workspace>/third_party/reBotArm_control_py.
