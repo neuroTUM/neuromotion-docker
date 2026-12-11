@@ -183,5 +183,5 @@ ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
 USER ${USERNAME}
 WORKDIR /workspaces/neuromotion-robotics
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/ros_entrypoint.sh"]
 CMD ["bash"]
